@@ -171,6 +171,8 @@ def schedule(id):
             flash('结束时间必须晚于开始时间', 'danger')
             return redirect(url_for('competition.schedule', id=id))
         
+        auto_freeze = request.form.get('auto_freeze') == 'on'
+        
         schedule = CompetitionSchedule(
             competition_id=comp.id,
             schedule_type=request.form.get('schedule_type'),
@@ -184,10 +186,22 @@ def schedule(id):
         )
         
         db.session.add(schedule)
+        db.session.flush()
+        
+        if auto_freeze:
+            success, message = schedule.freeze_budget()
+            if success:
+                flash(f'赛程添加成功！{message}', 'success')
+            else:
+                db.session.rollback()
+                flash(f'赛程创建失败：{message}', 'danger')
+                return redirect(url_for('competition.schedule', id=id))
+        else:
+            flash('赛程添加成功！预算未自动冻结，请手动冻结预算。', 'warning')
+        
         comp.status = 'scheduled'
         db.session.commit()
         
-        flash('赛程添加成功！', 'success')
         return redirect(url_for('competition.schedule', id=id))
     
     schedules = CompetitionSchedule.query.filter_by(competition_id=id).order_by(CompetitionSchedule.start_time).all()
@@ -306,6 +320,40 @@ def api_list():
     
     return jsonify({'success': True, 'competitions': result})
 
+@competition.route('/<int:id>/schedule/<int:schedule_id>/freeze-budget', methods=['POST'])
+@login_required
+def freeze_schedule_budget(id, schedule_id):
+    schedule = CompetitionSchedule.query.get_or_404(schedule_id)
+    
+    if schedule.competition_id != id:
+        flash('赛程不属于该赛事', 'danger')
+        return redirect(url_for('competition.schedule', id=id))
+    
+    success, message = schedule.freeze_budget()
+    if success:
+        flash(message, 'success')
+    else:
+        flash(message, 'danger')
+    
+    return redirect(url_for('competition.schedule', id=id))
+
+@competition.route('/<int:id>/schedule/<int:schedule_id>/unfreeze-budget', methods=['POST'])
+@login_required
+def unfreeze_schedule_budget(id, schedule_id):
+    schedule = CompetitionSchedule.query.get_or_404(schedule_id)
+    
+    if schedule.competition_id != id:
+        flash('赛程不属于该赛事', 'danger')
+        return redirect(url_for('competition.schedule', id=id))
+    
+    success, message = schedule.unfreeze_budget()
+    if success:
+        flash(message, 'success')
+    else:
+        flash(message, 'danger')
+    
+    return redirect(url_for('competition.schedule', id=id))
+
 @competition.route('/api/<int:id>')
 @login_required
 def api_detail(id):
@@ -320,7 +368,11 @@ def api_detail(id):
             'start_time': s.start_time.isoformat(),
             'end_time': s.end_time.isoformat(),
             'facility_id': s.facility_id,
-            'referee_id': s.referee_id
+            'referee_id': s.referee_id,
+            'venue_cost': s.calculate_venue_cost(),
+            'referee_cost': s.calculate_referee_cost(),
+            'is_budget_frozen': s.is_budget_frozen,
+            'frozen_amount': s.frozen_amount
         })
     
     return jsonify({
@@ -339,3 +391,38 @@ def api_detail(id):
             'schedules': schedule_list
         }
     })
+
+@competition.route('/api/schedule/<int:schedule_id>/freeze-budget', methods=['POST'])
+@login_required
+def api_freeze_schedule_budget(schedule_id):
+    schedule = CompetitionSchedule.query.get_or_404(schedule_id)
+    
+    success, message = schedule.freeze_budget()
+    if success:
+        return jsonify({
+            'success': True,
+            'message': message,
+            'frozen_amount': schedule.frozen_amount
+        })
+    else:
+        return jsonify({
+            'success': False,
+            'message': message
+        }), 400
+
+@competition.route('/api/schedule/<int:schedule_id>/unfreeze-budget', methods=['POST'])
+@login_required
+def api_unfreeze_schedule_budget(schedule_id):
+    schedule = CompetitionSchedule.query.get_or_404(schedule_id)
+    
+    success, message = schedule.unfreeze_budget()
+    if success:
+        return jsonify({
+            'success': True,
+            'message': message
+        })
+    else:
+        return jsonify({
+            'success': False,
+            'message': message
+        }), 400

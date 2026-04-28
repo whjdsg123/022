@@ -61,9 +61,10 @@ def create():
         db.session.add(claim)
         db.session.flush()
         
-        is_duplicate, duplicate = claim.check_duplicate()
+        is_duplicate, duplicates = claim.check_duplicate(global_check=True)
         if is_duplicate:
-            flash(f'检测到重复申请！已存在类似申请ID: {duplicate.id}', 'warning')
+            duplicate_messages = [f'{d["reason"]}' for d in duplicates]
+            flash('检测到重复申请：' + '; '.join(duplicate_messages), 'warning')
         
         db.session.commit()
         
@@ -123,9 +124,10 @@ def edit(id):
         claim.is_duplicate = False
         claim.duplicate_reason = None
         
-        is_duplicate, duplicate = claim.check_duplicate()
+        is_duplicate, duplicates = claim.check_duplicate(global_check=True)
         if is_duplicate:
-            flash(f'检测到重复申请！已存在类似申请ID: {duplicate.id}', 'warning')
+            duplicate_messages = [f'{d["reason"]}' for d in duplicates]
+            flash('检测到重复申请：' + '; '.join(duplicate_messages), 'warning')
         
         db.session.commit()
         flash('申请更新成功！', 'success')
@@ -266,11 +268,86 @@ def api_check_duplicate(id):
     if claim.athlete_id != current_user.id:
         return jsonify({'success': False, 'message': '无权访问'}), 403
     
-    is_duplicate, duplicate = claim.check_duplicate()
+    is_duplicate, duplicates = claim.check_duplicate(global_check=True)
+    
+    duplicate_list = []
+    if is_duplicate:
+        for dup in duplicates:
+            duplicate_list.append({
+                'id': dup['claim'].id,
+                'type': dup['type'],
+                'reason': dup['reason'],
+                'athlete_name': dup['claim'].athlete.name
+            })
     
     return jsonify({
         'success': True,
         'is_duplicate': is_duplicate,
-        'duplicate_id': duplicate.id if duplicate else None,
+        'duplicates': duplicate_list,
         'message': claim.duplicate_reason
+    })
+
+@athlete.route('/api/global-check', methods=['POST'])
+@login_required
+def api_global_check():
+    data = request.get_json()
+    
+    event_name = data.get('event_name')
+    competition_id = data.get('competition_id')
+    is_record_breaking = data.get('is_record_breaking', False)
+    record_type = data.get('record_type')
+    record_value = data.get('record_value')
+    score = data.get('score')
+    time_result = data.get('time_result')
+    
+    query = Claim.query.filter(
+        Claim.event_name == event_name,
+        Claim.status.in_(['approved', 'pending'])
+    )
+    
+    if competition_id:
+        query = query.filter(Claim.competition_id == competition_id)
+    
+    if is_record_breaking and record_type:
+        query = query.filter(
+            Claim.is_record_breaking == True,
+            Claim.record_type == record_type
+        )
+        if record_value:
+            query = query.filter(Claim.record_value == record_value)
+    
+    if score:
+        query = query.filter(Claim.score == score)
+    if time_result:
+        query = query.filter(Claim.time_result == time_result)
+    
+    existing_claims = query.all()
+    
+    if existing_claims:
+        duplicates = []
+        for claim in existing_claims:
+            duplicates.append({
+                'id': claim.id,
+                'athlete_id': claim.athlete_id,
+                'athlete_name': claim.athlete.name,
+                'event_name': claim.event_name,
+                'is_record_breaking': claim.is_record_breaking,
+                'record_type': claim.record_type,
+                'record_value': claim.record_value,
+                'score': claim.score,
+                'time_result': claim.time_result,
+                'status': claim.status
+            })
+        
+        return jsonify({
+            'success': True,
+            'has_duplicates': True,
+            'duplicates': duplicates,
+            'message': f'发现 {len(duplicates)} 条可能重复的记录'
+        })
+    
+    return jsonify({
+        'success': True,
+        'has_duplicates': False,
+        'message': '未发现重复记录'
     })

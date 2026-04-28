@@ -18,6 +18,11 @@ competition_athletes = db.Table('competition_athletes',
     db.Column('athlete_id', db.Integer, db.ForeignKey('users.id'), primary_key=True)
 )
 
+equipment_borrowings = db.Table('equipment_borrowings',
+    db.Column('equipment_id', db.Integer, db.ForeignKey('equipment.id'), primary_key=True),
+    db.Column('borrowing_id', db.Integer, db.ForeignKey('borrowings.id'), primary_key=True)
+)
+
 class Role(db.Model):
     __tablename__ = 'roles'
     
@@ -49,6 +54,7 @@ class User(db.Model, UserMixin):
     bookings = db.relationship('Booking', backref='user', lazy='dynamic')
     notifications = db.relationship('Notification', backref='user', lazy='dynamic')
     todos = db.relationship('Todo', backref='user', lazy='dynamic')
+    borrowings = db.relationship('Borrowing', backref='user', lazy='dynamic')
     
     def set_password(self, password):
         self.password_hash = generate_password_hash(password)
@@ -99,6 +105,7 @@ class Facility(db.Model):
     created_at = db.Column(db.DateTime, default=datetime.utcnow)
     
     bookings = db.relationship('Booking', backref='facility', lazy='dynamic')
+    schedules = db.relationship('CompetitionSchedule', backref='facility', lazy='dynamic')
     
     def get_type_info(self):
         from config import Config
@@ -117,6 +124,128 @@ class Facility(db.Model):
     
     def __repr__(self):
         return f'<Facility {self.name}>'
+
+class Equipment(db.Model):
+    __tablename__ = 'equipment'
+    
+    id = db.Column(db.Integer, primary_key=True)
+    name = db.Column(db.String(100), nullable=False)
+    equipment_type = db.Column(db.String(50), nullable=False, index=True)
+    brand = db.Column(db.String(100))
+    model = db.Column(db.String(100))
+    serial_number = db.Column(db.String(100), unique=True)
+    
+    total_quantity = db.Column(db.Integer, default=1)
+    available_quantity = db.Column(db.Integer, default=1)
+    
+    purchase_date = db.Column(db.Date)
+    purchase_price = db.Column(db.Float)
+    condition = db.Column(db.String(50), default='good')
+    location = db.Column(db.String(100))
+    
+    description = db.Column(db.Text)
+    image_path = db.Column(db.String(500))
+    
+    is_active = db.Column(db.Boolean, default=True)
+    created_at = db.Column(db.DateTime, default=datetime.utcnow)
+    updated_at = db.Column(db.DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+    
+    borrowings = db.relationship('Borrowing', secondary=equipment_borrowings, 
+                                  backref=db.backref('equipment_items', lazy='dynamic'))
+    
+    def can_borrow(self, quantity=1):
+        return self.available_quantity >= quantity and self.is_active
+    
+    def borrow(self, quantity=1):
+        if not self.can_borrow(quantity):
+            return False, '库存不足或器材不可用'
+        self.available_quantity -= quantity
+        db.session.commit()
+        return True, '借用成功'
+    
+    def return_equipment(self, quantity=1):
+        self.available_quantity = min(self.available_quantity + quantity, self.total_quantity)
+        db.session.commit()
+        return True, '归还成功'
+    
+    def __repr__(self):
+        return f'<Equipment {self.name}>'
+
+class Borrowing(db.Model):
+    __tablename__ = 'borrowings'
+    
+    id = db.Column(db.Integer, primary_key=True)
+    user_id = db.Column(db.Integer, db.ForeignKey('users.id'), nullable=False)
+    
+    borrowing_type = db.Column(db.String(50), default='personal')
+    purpose = db.Column(db.String(200))
+    
+    scheduled_borrow_date = db.Column(db.DateTime, nullable=False)
+    scheduled_return_date = db.Column(db.DateTime, nullable=False)
+    
+    actual_borrow_date = db.Column(db.DateTime)
+    actual_return_date = db.Column(db.DateTime)
+    
+    status = db.Column(db.String(20), default='pending', index=True)
+    quantity = db.Column(db.Integer, default=1)
+    
+    approved_by = db.Column(db.Integer, db.ForeignKey('users.id'))
+    approved_at = db.Column(db.DateTime)
+    
+    notes = db.Column(db.Text)
+    damage_report = db.Column(db.Text)
+    
+    created_at = db.Column(db.DateTime, default=datetime.utcnow)
+    updated_at = db.Column(db.DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+    
+    def approve(self, approver_id):
+        if self.status != 'pending':
+            return False, '只能审批待审批的借用申请'
+        self.status = 'approved'
+        self.approved_by = approver_id
+        self.approved_at = datetime.utcnow()
+        db.session.commit()
+        return True, '审批通过'
+    
+    def borrow_out(self):
+        if self.status != 'approved':
+            return False, '只有已审批的申请才能借出'
+        for item in self.equipment_items:
+            if not item.can_borrow(self.quantity):
+                return False, f'器材 {item.name} 库存不足'
+        for item in self.equipment_items:
+            item.borrow(self.quantity)
+        self.status = 'borrowed'
+        self.actual_borrow_date = datetime.utcnow()
+        db.session.commit()
+        return True, '借出成功'
+    
+    def return_item(self, damage_report=None):
+        if self.status != 'borrowed':
+            return False, '只有已借出的器材才能归还'
+        for item in self.equipment_items:
+            item.return_equipment(self.quantity)
+        self.status = 'returned'
+        self.actual_return_date = datetime.utcnow()
+        if damage_report:
+            self.damage_report = damage_report
+        db.session.commit()
+        return True, '归还成功'
+    
+    def cancel(self):
+        if self.status not in ['pending', 'approved']:
+            return False, '当前状态不能取消'
+        self.status = 'cancelled'
+        db.session.commit()
+        return True, '已取消'
+    
+    def is_overdue(self):
+        if self.status != 'borrowed':
+            return False
+        return datetime.utcnow() > self.scheduled_return_date
+    
+    def __repr__(self):
+        return f'<Borrowing {self.id}>'
 
 class Competition(db.Model):
     __tablename__ = 'competitions'
@@ -158,6 +287,15 @@ class Competition(db.Model):
             return True
         return self.created_by == user.id and self.status in ['draft', 'submitted']
     
+    def get_active_budget(self, budget_type=None):
+        query = Budget.query.filter_by(
+            competition_id=self.id,
+            status='approved'
+        )
+        if budget_type:
+            query = query.filter_by(budget_type=budget_type)
+        return query.first()
+    
     def __repr__(self):
         return f'<Competition {self.name}>'
 
@@ -174,7 +312,88 @@ class CompetitionSchedule(db.Model):
     referee_id = db.Column(db.Integer, db.ForeignKey('referees.id'))
     max_participants = db.Column(db.Integer)
     notes = db.Column(db.Text)
+    
+    frozen_budget_id = db.Column(db.Integer, db.ForeignKey('budgets.id'))
+    frozen_amount = db.Column(db.Float, default=0)
+    is_budget_frozen = db.Column(db.Boolean, default=False)
+    
     created_at = db.Column(db.DateTime, default=datetime.utcnow)
+    
+    def calculate_venue_cost(self):
+        if not self.facility:
+            return 0
+        duration_hours = (self.end_time - self.start_time).total_seconds() / 3600
+        return self.facility.hourly_rate * duration_hours
+    
+    def calculate_referee_cost(self):
+        if not self.referee:
+            return 0
+        duration_days = (self.end_time.date() - self.start_time.date()).days + 1
+        return self.referee.daily_rate * duration_days
+    
+    def freeze_budget(self):
+        if self.is_budget_frozen:
+            return False, '预算已冻结'
+        
+        competition = self.competition
+        venue_cost = self.calculate_venue_cost()
+        referee_cost = self.calculate_referee_cost()
+        total_cost = venue_cost + referee_cost
+        
+        if total_cost <= 0:
+            return False, '无需冻结预算'
+        
+        budget = None
+        if venue_cost > 0:
+            budget = competition.get_active_budget('venue')
+        if not budget and referee_cost > 0:
+            budget = competition.get_active_budget('referee')
+        if not budget:
+            budget = competition.get_active_budget()
+        
+        if not budget:
+            return False, '没有可用的预算'
+        
+        if budget.remaining_amount < total_cost:
+            return False, f'预算不足。需要: ¥{total_cost:.2f}，剩余: ¥{budget.remaining_amount:.2f}'
+        
+        budget.remaining_amount -= total_cost
+        budget.frozen_amount += total_cost
+        
+        if budget.status == 'approved':
+            budget.status = 'frozen'
+        
+        self.frozen_budget_id = budget.id
+        self.frozen_amount = total_cost
+        self.is_budget_frozen = True
+        
+        db.session.commit()
+        return True, f'预算冻结成功: ¥{total_cost:.2f}'
+    
+    def unfreeze_budget(self):
+        if not self.is_budget_frozen or self.frozen_amount <= 0:
+            return False, '没有冻结的预算'
+        
+        budget = Budget.query.get(self.frozen_budget_id)
+        if not budget:
+            return False, '预算不存在'
+        
+        amount_to_unfreeze = self.frozen_amount
+        
+        budget.frozen_amount -= amount_to_unfreeze
+        budget.remaining_amount += amount_to_unfreeze
+        
+        if budget.frozen_amount == 0 and budget.used_amount > 0:
+            budget.status = 'partially_used'
+        elif budget.frozen_amount == 0 and budget.used_amount == 0:
+            budget.status = 'approved'
+        
+        self.is_budget_frozen = False
+        self.frozen_amount = 0
+        self.frozen_budget_id = None
+        
+        db.session.commit()
+        return True, f'预算解冻成功: ¥{amount_to_unfreeze:.2f}'
     
     def __repr__(self):
         return f'<Schedule {self.event_name}>'
@@ -217,6 +436,7 @@ class Budget(db.Model):
     updated_at = db.Column(db.DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
     
     expenses = db.relationship('Expense', backref='budget', lazy='dynamic')
+    frozen_schedules = db.relationship('CompetitionSchedule', backref='frozen_budget', lazy='dynamic')
     
     def get_status_info(self):
         from config import Config
@@ -239,6 +459,8 @@ class Budget(db.Model):
         self.remaining_amount += amount
         if self.frozen_amount == 0 and self.used_amount > 0:
             self.status = 'partially_used'
+        elif self.frozen_amount == 0 and self.used_amount == 0:
+            self.status = 'approved'
         db.session.commit()
         return True, '解冻成功'
     
@@ -254,6 +476,11 @@ class Budget(db.Model):
         db.session.commit()
         return True, '使用成功'
     
+    def get_utilization_rate(self):
+        if self.total_amount <= 0:
+            return 0
+        return (self.used_amount + self.frozen_amount) / self.total_amount * 100
+    
     def __repr__(self):
         return f'<Budget {self.name}>'
 
@@ -265,6 +492,8 @@ class Expense(db.Model):
     expense_type = db.Column(db.String(50))
     description = db.Column(db.Text)
     amount = db.Column(db.Float, nullable=False)
+    
+    schedule_id = db.Column(db.Integer, db.ForeignKey('competition_schedules.id'))
     
     applicant_id = db.Column(db.Integer, db.ForeignKey('users.id'))
     approved_by = db.Column(db.Integer, db.ForeignKey('users.id'))
@@ -312,27 +541,77 @@ class Claim(db.Model):
         from config import Config
         return Config.CLAIM_STATUSES.get(self.status, {})
     
-    def check_duplicate(self):
-        query = Claim.query.filter(
+    def check_duplicate(self, global_check=True):
+        duplicates = []
+        
+        athlete_query = Claim.query.filter(
             Claim.athlete_id == self.athlete_id,
             Claim.event_name == self.event_name,
-            Claim.achievement_type == self.achievement_type,
             Claim.id != self.id,
             Claim.status.in_(['approved', 'pending'])
         )
         
         if self.score:
-            query = query.filter(Claim.score == self.score)
+            athlete_query = athlete_query.filter(Claim.score == self.score)
         if self.time_result:
-            query = query.filter(Claim.time_result == self.time_result)
+            athlete_query = athlete_query.filter(Claim.time_result == self.time_result)
         
-        duplicate = query.first()
-        if duplicate:
+        athlete_duplicate = athlete_query.first()
+        if athlete_duplicate:
+            duplicates.append({
+                'type': 'self_duplicate',
+                'claim': athlete_duplicate,
+                'reason': f'您已提交过相同成绩的申请（ID: {athlete_duplicate.id}）'
+            })
+        
+        if global_check:
+            if self.is_record_breaking and self.record_type and self.record_value:
+                global_query = Claim.query.filter(
+                    Claim.competition_id == self.competition_id,
+                    Claim.event_name == self.event_name,
+                    Claim.is_record_breaking == True,
+                    Claim.record_type == self.record_type,
+                    Claim.id != self.id,
+                    Claim.status.in_(['approved', 'pending'])
+                )
+                
+                if self.record_value:
+                    global_query = global_query.filter(Claim.record_value == self.record_value)
+                
+                global_duplicates = global_query.all()
+                for dup in global_duplicates:
+                    duplicates.append({
+                        'type': 'global_duplicate',
+                        'claim': dup,
+                        'reason': f'发现相同纪录申请：运动员 {dup.athlete.name} 已在同一赛事中申请相同的{dup.record_type}纪录（ID: {dup.id}）'
+                    })
+            
+            if self.competition_id and self.result_id:
+                result_query = Claim.query.filter(
+                    Claim.result_id == self.result_id,
+                    Claim.id != self.id,
+                    Claim.status.in_(['approved', 'pending'])
+                )
+                result_duplicate = result_query.first()
+                if result_duplicate:
+                    duplicates.append({
+                        'type': 'result_duplicate',
+                        'claim': result_duplicate,
+                        'reason': f'该成绩记录已被运动员 {result_duplicate.athlete.name} 认领（ID: {result_duplicate.id}）'
+                    })
+        
+        if duplicates:
             self.is_duplicate = True
-            self.duplicate_reason = f'发现重复申请：ID {duplicate.id}'
+            self.duplicate_reason = '; '.join([d['reason'] for d in duplicates])
             db.session.commit()
-            return True, duplicate
-        return False, None
+            return True, duplicates
+        
+        return False, []
+    
+    def get_duplicate_details(self):
+        if not self.is_duplicate:
+            return None
+        return self.duplicate_reason
     
     def __repr__(self):
         return f'<Claim {self.event_name}>'
@@ -385,6 +664,7 @@ class Booking(db.Model):
     actual_amount = db.Column(db.Float)
     
     qr_code = db.Column(db.String(200))
+    qr_token = db.Column(db.String(64), unique=True)
     check_in_time = db.Column(db.DateTime)
     check_out_time = db.Column(db.DateTime)
     actual_duration = db.Column(db.Float)
@@ -405,6 +685,12 @@ class Booking(db.Model):
         duration_hours = (self.end_time - self.start_time).total_seconds() / 3600
         self.total_amount = facility.hourly_rate * duration_hours
         return self.total_amount
+    
+    def generate_qr_token(self):
+        import secrets
+        self.qr_token = secrets.token_hex(32)
+        db.session.commit()
+        return self.qr_token
     
     def check_in(self):
         if self.status != 'confirmed':
@@ -427,9 +713,20 @@ class Booking(db.Model):
     def generate_qr_code(self):
         import qrcode
         import os
+        import json
         from flask import current_app
         
-        qr_data = f"BOOKING:{self.id}:{self.user_id}:{self.start_time.strftime('%Y%m%d%H%M')}"
+        if not self.qr_token:
+            self.generate_qr_token()
+        
+        qr_data = json.dumps({
+            'type': 'booking',
+            'id': self.id,
+            'user_id': self.user_id,
+            'token': self.qr_token,
+            'start_time': self.start_time.strftime('%Y%m%d%H%M'),
+            'facility_id': self.facility_id
+        })
         
         qr = qrcode.QRCode(
             version=1,
@@ -454,6 +751,44 @@ class Booking(db.Model):
         db.session.commit()
         
         return self.qr_code
+    
+    def validate_qr_token(self, token):
+        return self.qr_token and self.qr_token == token
+    
+    @staticmethod
+    def verify_qr_code(qr_content):
+        import json
+        try:
+            data = json.loads(qr_content)
+            if data.get('type') != 'booking':
+                return False, None, '无效的二维码类型'
+            
+            booking = Booking.query.get(data.get('id'))
+            if not booking:
+                return False, None, '预约不存在'
+            
+            if not booking.validate_qr_token(data.get('token')):
+                return False, None, '二维码验证失败'
+            
+            if booking.status not in ['confirmed', 'checked_in']:
+                return False, booking, f'预约状态无效: {booking.get_status_info()}'
+            
+            now = datetime.utcnow()
+            start_window = booking.start_time - timedelta(minutes=30)
+            end_window = booking.end_time + timedelta(minutes=30)
+            
+            if now < start_window:
+                return False, booking, '未到入场时间'
+            
+            if now > end_window:
+                return False, booking, '预约已过期'
+            
+            return True, booking, '验证通过'
+            
+        except json.JSONDecodeError:
+            return False, None, '无效的二维码格式'
+        except Exception as e:
+            return False, None, f'验证出错: {str(e)}'
     
     def __repr__(self):
         return f'<Booking {self.id}>'
@@ -516,6 +851,11 @@ class Todo(db.Model):
             self.is_completed = True
             self.completed_at = datetime.utcnow()
             db.session.commit()
+    
+    def is_overdue(self):
+        if self.is_completed or not self.due_date:
+            return False
+        return datetime.utcnow() > self.due_date
     
     def __repr__(self):
         return f'<Todo {self.title}>'

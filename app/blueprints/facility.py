@@ -306,3 +306,166 @@ def api_booking_detail(id):
             'actual_duration': booking.actual_duration
         }
     })
+
+@facility.route('/api/qr/verify', methods=['POST'])
+@login_required
+def api_verify_qr():
+    if not current_user.has_role('admin') and not current_user.has_role('referee'):
+        return jsonify({
+            'success': False,
+            'message': '只有管理员和裁判可以验证二维码'
+        }), 403
+    
+    data = request.get_json()
+    qr_content = data.get('qr_content')
+    
+    if not qr_content:
+        return jsonify({
+            'success': False,
+            'message': '缺少二维码内容'
+        }), 400
+    
+    valid, booking, message = Booking.verify_qr_code(qr_content)
+    
+    if not valid:
+        return jsonify({
+            'success': False,
+            'message': message,
+            'booking': {
+                'id': booking.id if booking else None,
+                'status': booking.get_status_info() if booking else None
+            } if booking else None
+        }), 400
+    
+    return jsonify({
+        'success': True,
+        'message': message,
+        'booking': {
+            'id': booking.id,
+            'user_id': booking.user_id,
+            'user_name': booking.user.name,
+            'facility_id': booking.facility_id,
+            'facility_name': booking.facility.name,
+            'purpose': booking.purpose,
+            'start_time': booking.start_time.isoformat(),
+            'end_time': booking.end_time.isoformat(),
+            'status': booking.status,
+            'status_name': booking.get_status_info()
+        }
+    })
+
+@facility.route('/api/qr/verify-and-checkin', methods=['POST'])
+@login_required
+def api_verify_and_checkin():
+    if not current_user.has_role('admin') and not current_user.has_role('referee'):
+        return jsonify({
+            'success': False,
+            'message': '只有管理员和裁判可以验证二维码'
+        }), 403
+    
+    data = request.get_json()
+    qr_content = data.get('qr_content')
+    
+    if not qr_content:
+        return jsonify({
+            'success': False,
+            'message': '缺少二维码内容'
+        }), 400
+    
+    valid, booking, message = Booking.verify_qr_code(qr_content)
+    
+    if not valid:
+        return jsonify({
+            'success': False,
+            'message': message,
+            'booking': {
+                'id': booking.id if booking else None
+            } if booking else None
+        }), 400
+    
+    if booking.status == 'checked_in':
+        return jsonify({
+            'success': False,
+            'message': '该预约已入场',
+            'booking': {
+                'id': booking.id,
+                'check_in_time': booking.check_in_time.isoformat()
+            }
+        }), 400
+    
+    success, checkin_message = booking.check_in()
+    
+    if success:
+        return jsonify({
+            'success': True,
+            'message': f'验证成功，{checkin_message}',
+            'booking': {
+                'id': booking.id,
+                'user_name': booking.user.name,
+                'facility_name': booking.facility.name,
+                'check_in_time': booking.check_in_time.isoformat(),
+                'status': booking.status
+            }
+        })
+    else:
+        return jsonify({
+            'success': False,
+            'message': checkin_message
+        }), 400
+
+@facility.route('/api/booking/<int:id>/checkout', methods=['POST'])
+@login_required
+def api_checkout(id):
+    booking = Booking.query.get_or_404(id)
+    
+    if not current_user.has_role('admin') and not current_user.has_role('referee'):
+        if booking.user_id != current_user.id:
+            return jsonify({
+                'success': False,
+                'message': '无权操作此预约'
+            }), 403
+    
+    success, message = booking.check_out()
+    
+    if success:
+        return jsonify({
+            'success': True,
+            'message': message,
+            'booking': {
+                'id': booking.id,
+                'check_out_time': booking.check_out_time.isoformat(),
+                'actual_duration': booking.actual_duration,
+                'status': booking.status
+            }
+        })
+    else:
+        return jsonify({
+            'success': False,
+            'message': message
+        }), 400
+
+@facility.route('/api/booking/<int:id>/regenerate-qr', methods=['POST'])
+@login_required
+def api_regenerate_qr(id):
+    booking = Booking.query.get_or_404(id)
+    
+    if booking.user_id != current_user.id and not current_user.has_role('admin'):
+        return jsonify({
+            'success': False,
+            'message': '无权操作此预约'
+        }), 403
+    
+    if booking.status not in ['confirmed', 'checked_in']:
+        return jsonify({
+            'success': False,
+            'message': '只有已确认或已入场的预约才能重新生成二维码'
+        }), 400
+    
+    booking.generate_qr_token()
+    booking.generate_qr_code()
+    
+    return jsonify({
+        'success': True,
+        'message': '二维码已重新生成',
+        'qr_code': booking.qr_code
+    })
