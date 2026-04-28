@@ -1,0 +1,153 @@
+{% extends "base.html" %}
+
+{% block title %}首页 - 体育场馆管理系统{% endblock %}
+
+{% block content %}
+<div class="page-header">
+    <h1>欢迎使用体育场馆管理系统</h1>
+    <nav aria-label="breadcrumb">
+        <ol class="breadcrumb">
+            <li class="breadcrumb-item active" aria-current="page">首页</li>
+        </ol>
+    </nav>
+</div>
+
+<div class="row">
+    <div class="col-md-4 mb-4">
+        <div class="stat-card d-flex justify-content-between align-items-center">
+            <div>
+                <p class="stat-value">{{ stats.total_competitions if stats else 0 }}</p>
+                <p class="stat-label">总赛事数</p>
+            </div>
+            <i class="bi bi-trophy stat-icon"></i>
+        </div>
+    </div>
+    <div class="col-md-4 mb-4">
+        <div class="stat-card d-flex justify-content-between align-items-center" style="background: linear-gradient(135deg, #198754 0%, #157347 100%);">
+            <div>
+                <p class="stat-value">{{ stats.active_competitions if stats else 0 }}</p>
+                <p class="stat-label">进行中赛事</p>
+            </div>
+            <i class="bi bi-play-circle stat-icon"></i>
+        </div>
+    </div>
+    <div class="col-md-4 mb-4">
+        <div class="stat-card d-flex justify-content-between align-items-center" style="background: linear-gradient(135deg, #fd7e14 0%, #dc650f 100%);">
+            <div>
+                <p class="stat-value">{{ stats.my_bookings if stats else 0 }}</p>
+                <p class="stat-label">我的预约</p>
+            </div>
+            <i class="bi bi-calendar3 stat-icon"></i>
+        </div>
+    </div>
+</div>
+
+<div class="row">
+    <div class="col-lg-8">
+        <div class="card">
+            <div class="card-header d-flex justify-content-between align-items-center">
+                <h5 class="mb-0"><i class="bi bi-calendar-event me-2"></i>即将到来的赛事</h5>
+                <a href="{{ url_for('competition.list') }}" class="btn btn-sm btn-outline-primary">查看全部</a>
+            </div>
+            <div class="card-body">
+                {% if upcoming_competitions %}
+                <div class="table-responsive">
+                    <table class="table table-hover">
+                        <thead>
+                            <tr>
+                                <th>赛事名称</th>
+                                <th>运动类型</th>
+                                <th>开始日期</th>
+                                <th>状态</th>
+                                <th>操作</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            {% for comp in upcoming_competitions %}
+                            <tr>
+                                <td>{{ comp.name }}</td>
+                                <td>{{ comp.sport_type }}</td>
+                                <td>{{ comp.start_date.strftime('%Y-%m-%d') }}</td>
+                                <td><span class="badge bg-info">{{ comp.get_status_info() }}</span></td>
+                                <td>
+                                    <a href="{{ url_for('competition.detail', id=comp.id) }}" class="btn btn-sm btn-outline-primary">查看</a>
+                                </td>
+                            </tr>
+                            {% endfor %}
+                        </tbody>
+                    </table>
+                </div>
+                {% else %}
+                <div class="empty-state">
+                    <i class="bi bi-calendar-x"></i>
+                    <p>暂无即将到来的赛事</p>
+                </div>
+                {% endif %}
+            </div>
+        </div>
+    </div>
+    
+    <div class="col-lg-4">
+        <div class="card">
+            <div class="card-header">
+                <h5 class="mb-0"><i class="bi bi-list-check me-2"></i>待办事项</h5>
+            </div>
+            <div class="card-body">
+                {% if pending_todos %}
+                <div class="list-group list-group-flush">
+                    {% for todo in pending_todos %}
+                    <div class="list-group-item px-0">
+                        <div class="d-flex justify-content-between align-items-start">
+                            <div class="me-2">
+                                <h6 class="mb-1">{{ todo.title }}</h6>
+                                {% if todo.due_date %}
+                                <small class="text-muted">
+                                    <i class="bi bi-clock me-1"></i>
+                                    {{ todo.due_date.strftime('%Y-%m-%d %H:%M') }}
+                                </small>
+                                {% endif %}
+                            </div>
+                            <span class="badge bg-{{ 'danger' if todo.priority == 'high' else 'warning' if todo.priority == 'medium' else 'success' }}">
+                                {{ '高' if todo.priority == 'high' else '中' if todo.priority == 'medium' else '低' }}
+                            </span>
+                        </div>
+                    </div>
+                    {% endfor %}
+                </div>
+                <div class="mt-3">
+                    <a href="{{ url_for('notification.todos') }}" class="btn btn-sm btn-outline-primary w-100">查看全部待办</a>
+                </div>
+                {% else %}
+                <div class="empty-state">
+                    <i class="bi bi-check2-circle"></i>
+                    <p>暂无待办事项</p>
+                </div>
+                {% endif %}
+            </div>
+        </div>
+        
+        <div class="card">
+            <div class="card-header">
+                <h5 class="mb-0"><i class="bi bi-bell me-2"></i>未读通知</h5>
+            </div>
+            <div class="card-body">
+                {% if unread_notifications %}
+                <div class="list-group list-group-flush">
+                    {% for notif in unread_notifications %}
+                    <div class="list-group-item px-0">
+                        <h6 class="mb-1">{{ notif.title }}</h6>
+                        <small class="text-muted">{{ notif.created_at.strftime('%Y-%m-%d %H:%M') }}</small>
+                    </div>
+                    {% endfor %}
+                </div>
+                {% else %}
+                <div class="empty-state">
+                    <i class="bi bi-bell-slash"></i>
+                    <p>暂无未读通知</p>
+                </div>
+                {% endif %}
+            </div>
+        </div>
+    </div>
+</div>
+{% endblock %}

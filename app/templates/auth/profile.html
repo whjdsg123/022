@@ -1,0 +1,100 @@
+{% extends "base.html" %}
+
+{% block title %}个人资料 - 体育场馆管理系统{% endblock %}
+
+{% block content %}
+<div class="page-header">
+    <h1>个人资料</h1>
+    <nav aria-label="breadcrumb">
+        <ol class="breadcrumb">
+            <li class="breadcrumb-item"><a href="{{ url_for('main.dashboard') }}">首页</a></li>
+            <li class="breadcrumb-item active" aria-current="page">个人资料</li>
+        </ol>
+    </nav>
+</div>
+
+<div class="row">
+    <div class="col-lg-4 mb-4">
+        <div class="card">
+            <div class="card-body text-center">
+                <div class="rounded-circle bg-primary text-white d-flex align-items-center justify-content-center mx-auto mb-3" 
+                     style="width: 120px; height: 120px; font-size: 3rem;">
+                    {{ current_user.name[0] if current_user.name else 'U' }}
+                </div>
+                <h4 class="mb-1">{{ current_user.name }}</h4>
+                <p class="text-muted mb-3">@{{ current_user.username }}</p>
+                
+                <div class="d-grid gap-2">
+                    <span class="badge bg-{{ 'primary' if current_user.level == 'vip' else 'success' if current_user.level == 'regular' else 'secondary' }}">
+                        {{ current_user.get_level_info()['name'] }}
+                    </span>
+                </div>
+                
+                <hr>
+                
+                <div class="text-start">
+                    <p class="mb-2">
+                        <i class="bi bi-envelope me-2 text-muted"></i>{{ current_user.email }}
+                    </p>
+                    <p class="mb-2">
+                        <i class="bi bi-telephone me-2 text-muted"></i>{{ current_user.phone or '未设置' }}
+                    </p>
+                    <p class="mb-0">
+                        <i class="bi bi-calendar me-2 text-muted"></i>
+                        注册于 {{ current_user.created_at.strftime('%Y-%m-%d') }}
+                    </p>
+                </div>
+            </div>
+        </div>
+    </div>
+    
+    <div class="col-lg-8">
+        <div class="card">
+            <div class="card-header">
+                <h5 class="mb-0"><i class="bi bi-pencil me-2"></i>编辑资料</h5>
+            </div>
+            <div class="card-body">
+                <form method="POST" action="{{ url_for('auth.update_profile') }}">
+                    <div class="row">
+                        <div class="col-md-6 mb-3">
+                            <label for="name" class="form-label">真实姓名</label>
+                            <input type="text" class="form-control" id="name" name="name" 
+                                   value="{{ current_user.name }}" required>
+                        </div>
+                        <div class="col-md-6 mb-3">
+                            <label for="phone" class="form-label">手机号码</label>
+                            <input type="tel" class="form-control" id="phone" name="phone" 
+                                   value="{{ current_user.phone or '' }}">
+                        </div>
+                    </div>
+                    
+                    <hr class="my-4">
+                    
+                    <h6 class="mb-3"><i class="bi bi-key me-2"></i>修改密码（留空则不修改）</h6>
+                    
+                    <div class="row">
+                        <div class="col-md-4 mb-3">
+                            <label for="current_password" class="form-label">当前密码</label>
+                            <input type="password" class="form-control" id="current_password" name="current_password">
+                        </div>
+                        <div class="col-md-4 mb-3">
+                            <label for="new_password" class="form-label">新密码</label>
+                            <input type="password" class="form-control" id="new_password" name="new_password">
+                        </div>
+                        <div class="col-md-4 mb-3">
+                            <label for="confirm_new_password" class="form-label">确认新密码</label>
+                            <input type="password" class="form-control" id="confirm_new_password" name="confirm_new_password">
+                        </div>
+                    </div>
+                    
+                    <div class="d-flex justify-content-end">
+                        <button type="submit" class="btn btn-primary">
+                            <i class="bi bi-save me-2"></i>保存更改
+                        </button>
+                    </div>
+                </form>
+            </div>
+        </div>
+    </div>
+</div>
+{% endblock %}
